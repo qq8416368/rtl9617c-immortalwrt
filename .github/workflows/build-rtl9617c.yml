@@ -90,6 +90,25 @@ jobs:
             command -v "$t" >/dev/null || { echo "::error::缺少必要工具 $t"; exit 1; }
           done
 
+      - name: "2.5 准备 Rust 交叉编译环境"
+        run: |
+          # feeds/rtl9617c/rtl9617c-pon-control 会 cargo build --target aarch64-unknown-linux-musl
+          # 作者 README 明确要求：宿主机需 cargo + aarch64-unknown-linux-musl target。
+          # crate 是 staticlib，只产 .a 不调系统 linker，所以不需要额外配 linker。
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            echo "未找到 rustup，安装 minimal 工具链 ..."
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          cargo --version
+          rustc --version
+          rustup target add aarch64-unknown-linux-musl
+          echo "已安装 target:"; rustup target list --installed
+
       - name: "3. 更新并安装 feeds"
         run: |
           ./scripts/feeds update -a
@@ -159,7 +178,17 @@ jobs:
       - name: "7. 编译（这一步最久，通常 1.5~4 小时）"
         run: |
           set -o pipefail
-          make -j"$(nproc)" 2>&1 | tee build.log
+          if ! make -j"$(nproc)" 2>&1 | tee build.log; then
+            echo ""
+            echo "================ 编译失败，用 V=s 重编失败包以获取真实错误 ================"
+            grep -oE 'ERROR: package/[^ ]+ failed to build' build.log \
+              | awk '{print $2}' | sort -u | while read -r pkg; do
+                echo ""
+                echo ">>>>>>>>>>>>>>>> $pkg <<<<<<<<<<<<<<<<"
+                make "$pkg/compile" V=s 2>&1 | tail -n 200 || true
+              done
+            exit 1
+          fi
 
       - name: "8. 列出产物"
         run: |
