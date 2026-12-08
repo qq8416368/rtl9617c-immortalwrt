@@ -1,0 +1,52 @@
+name: Build rtl9617c firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+    paths:
+      - 'config.seed'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift
+          docker system prune -af 2>/dev/null || true
+          df -h .
+
+      - name: Install build dependencies
+        run: |
+          sudo apt update -y
+          sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Prepare config
+        run: |
+          cp config.seed .config
+          make defconfig
+
+      - name: Build firmware
+        run: make -j$(nproc)
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl9617c-firmware
+          path: |
+            bin/targets/rtl9617c/generic/*.bin
+            bin/targets/rtl9617c/generic/*.img
+            bin/targets/rtl9617c/generic/sha256sums
+          if-no-files-found: error
